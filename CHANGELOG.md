@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2 (2026-11-29)
+
+### Fixed
+- auto-entities filters keep working: the rules in `filter.include` and `filter.exclude` (label, name, area and
+  the rest) match Home Assistant's real names, so they are no longer translated or listed in the editor. A rule's
+  `options` is still translated, and so are entries with a `type` (a section row, say), which auto-entities passes
+  to the card as they are. Translations you made earlier for filter strings are no longer listed on the
+  Translations page and stay in the dictionary unused. (#1)
+
 ## 0.3.1 (2026-11-18)
 
 ### Added
