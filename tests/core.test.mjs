@@ -253,6 +253,49 @@ test('action data is neither translated nor listed', () => {
   assert.equal(found.entityIds.has('light.k'), true);
 });
 
+test('auto-entities filter rules are neither translated nor listed, their options are', () => {
+  const tr = createTranslator({ 'text:Show in history': 'Pokaż w historii', 'text:Kitchen': 'Kuchnia', 'text:Recent': 'Ostatnie' });
+  const card = {
+    type: 'custom:auto-entities',
+    card: { type: 'grid', title: 'Recent' },
+    filter: {
+      include: [
+        { label: 'Show in history', options: { type: 'tile', name: 'Kitchen' } },
+        { or: [{ label: 'Show in history', last_changed: '< 60m ago' }, { name: 'Kitchen' }] },
+      ],
+      exclude: [{ or: [{ domain: 'automation' }, { label: 'Kitchen' }], not: { label: 'Show in history' } }],
+      template: 'Kitchen',
+    },
+  };
+  const out = translateConfig(card, tr.text);
+  assert.equal(out.card.title, 'Ostatnie');
+  assert.equal(out.filter.include[0].label, 'Show in history');
+  assert.equal(out.filter.include[0].options.name, 'Kuchnia');
+  assert.equal(out.filter.include[1], card.filter.include[1]);
+  assert.equal(out.filter.exclude, card.filter.exclude);
+  assert.equal(out.filter.template, 'Kitchen');
+  // Saving leaves rules as typed, even when they equal a translation, and still restores options.
+  const typed = { type: 'custom:auto-entities', filter: { include: [{ label: 'Kuchnia', options: { name: 'Kuchnia' } }] } };
+  const saved = untranslateConfig(typed, { 'text:Kitchen': 'Kuchnia' });
+  assert.equal(saved.filter.include[0].label, 'Kuchnia');
+  assert.equal(saved.filter.include[0].options.name, 'Kitchen');
+  const found = collectConfig({ views: [{ cards: [card] }] }, 'Home');
+  assert.deepEqual([...found.strings].sort(), ['Kitchen', 'Recent']);
+  assert.equal(found.contexts.get('Kitchen')[0].card, 'tile');
+  // An entry with a `type` goes to the card as it is: its text is translated and listed.
+  const rows = { type: 'custom:auto-entities', filter: { include: [{ type: 'section', label: 'Kitchen' }, { label: 'Recent' }] } };
+  const rowsOut = translateConfig(rows, tr.text);
+  assert.equal(rowsOut.filter.include[0].label, 'Kuchnia');
+  assert.equal(rowsOut.filter.include[1].label, 'Recent');
+  assert.deepEqual([...collectConfig(rows, 'Home').strings], ['Kitchen']);
+  // `options` below a key that is not a rule group is not card config: neither translated nor listed.
+  const deep = { filter: { include: [{ attributes: { options: { name: 'Kitchen' } } }] } };
+  assert.equal(translateConfig(deep, tr.text), deep);
+  assert.equal(collectConfig(deep, 'Home').strings.size, 0);
+  // A `filter` key without include/exclude is not an auto-entities filter.
+  assert.equal(translateConfig({ filter: { title: 'Kitchen' } }, tr.text).filter.title, 'Kuchnia');
+});
+
 test('restoreConfig and strategyCount: taking control of a generated dashboard', () => {
   const pairs = [['Кухня', 'Kitchen'], ['Свет', 'Light'], ['Свет', 'Lamp']];
   const out = restoreConfig({ views: [{ title: 'Кухня', cards: [{ type: 'heading', heading: ' Кухня ', name: 'Свет', entity: 'light.k' }] }] }, pairs);

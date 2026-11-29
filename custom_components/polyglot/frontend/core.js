@@ -183,14 +183,25 @@ export const TEXT_KEYS = new Set([
 // What an action sends to Home Assistant (tap_action.data.message, target.label_id): never text to translate.
 export const ACTION_DATA_KEYS = new Set(['data', 'service_data', 'target']);
 
+// auto-entities filters (filter.include / filter.exclude): rules match real names, labels and areas, so their
+// strings are never text. A rule's `options` is card config shown to people, and so is an entry with a `type`
+// (a section row, say), which auto-entities passes to the card as it is. or/and/not hold more rules.
+const FILTER_LISTS = new Set(['include', 'exclude']);
+const RULE_GROUPS = new Set(['or', 'and', 'not']);
+const isEntityFilter = (key, node) =>
+  key === 'filter' && node && typeof node === 'object' && !Array.isArray(node) && [...FILTER_LISTS].some((k) => k in node);
+
+/** Where a key leads inside a filter rule: back to card config, deeper into rules, or nowhere to translate. */
+const ruleChild = (k) => (k === 'options' ? 'config' : RULE_GROUPS.has(k) ? 'rule' : 'skip');
+
 /** Deep-copies only what changes: exact-match translation of visible strings in a dashboard config. */
-export function translateConfig(node, text, key) {
-  if (typeof node === 'string') return TEXT_KEYS.has(key) ? text(node) : node;
+export function translateConfig(node, text, key, rule = false) {
+  if (typeof node === 'string') return !rule && TEXT_KEYS.has(key) ? text(node) : node;
   if (Array.isArray(node)) {
     let out = null;
     node.forEach((item, i) => {
       // Strings in a list inherit the list's key, so ["light.x"] under `entities` stays untouched.
-      const tr = translateConfig(item, text, key);
+      const tr = translateConfig(item, text, key, rule);
       if (tr !== item) {
         if (!out) out = node.slice();
         out[i] = tr;
@@ -199,10 +210,21 @@ export function translateConfig(node, text, key) {
     return out || node;
   }
   if (node && typeof node === 'object') {
+    if (rule && typeof node.type === 'string') return translateConfig(node, text, key);
+    const filter = !rule && isEntityFilter(key, node);
     let out = null;
     for (const k of Object.keys(node)) {
       if (ACTION_DATA_KEYS.has(k)) continue;
-      const tr = translateConfig(node[k], text, k);
+      let childRule = false;
+      if (filter) {
+        if (!FILTER_LISTS.has(k)) continue;
+        childRule = true;
+      } else if (rule) {
+        const next = ruleChild(k);
+        if (next === 'skip') continue;
+        childRule = next === 'rule';
+      }
+      const tr = translateConfig(node[k], text, k, childRule);
       if (tr !== node[k]) {
         if (!out) out = { ...node };
         out[k] = tr;
@@ -475,10 +497,24 @@ export function collectConfig(config, dashboard) {
       });
     } else if (node && typeof node === 'object') {
       let inner = ctx;
-      if (key === 'sections') inner = { ...ctx, card: 'section' };
-      else if (typeof node.type === 'string' && key !== 'views') inner = { ...ctx, card: node.type.replace(/^custom:/, '') };
-      // Action data is still walked for entity IDs, but its strings are not text.
-      for (const k of Object.keys(node)) walk(node[k], k, ACTION_DATA_KEYS.has(k) && !inner.noText ? { ...inner, noText: true } : inner);
+      if (ctx.rule && typeof node.type === 'string') inner = { ...ctx, rule: false, noText: ctx.outerNoText };
+      if (key === 'sections') inner = { ...inner, card: 'section' };
+      else if (typeof node.type === 'string' && key !== 'views') inner = { ...inner, card: node.type.replace(/^custom:/, '') };
+      const filter = !inner.rule && isEntityFilter(key, node);
+      for (const k of Object.keys(node)) {
+        let next = inner;
+        // Action data is still walked for entity IDs, but its strings are not text.
+        if (ACTION_DATA_KEYS.has(k) && !inner.noText) next = { ...inner, noText: true };
+        // Filter rules too: their strings match real names. A rule's `options` is card config again.
+        else if (filter) next = FILTER_LISTS.has(k) ? { ...inner, rule: true, outerNoText: inner.noText, noText: true } : { ...inner, noText: true };
+        else if (inner.rule) {
+          const child = ruleChild(k);
+          // Like translateConfig: nothing below a key that is neither options nor or/and/not is text.
+          if (child === 'config') next = { ...inner, rule: false, noText: inner.outerNoText };
+          else if (child === 'skip') next = { ...inner, rule: false, noText: true };
+        }
+        walk(node[k], k, next);
+      }
     }
   };
   walk(config, undefined, { dashboard });
